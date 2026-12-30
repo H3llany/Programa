@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Bolinhas Musicais</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      background: radial-gradient(circle at top, #131b2e 0%, #070a12 100%);
+      color: #e2e8f0;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      touch-action: none;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.2);
+      z-index: 10;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 1rem;
+      color: #38bdf8;
+      text-shadow: 0 0 12px rgba(56, 189, 248, 0.5);
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button, select {
+      background: rgba(30, 41, 59, 0.9);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    button:hover, select:hover {
+      border-color: #38bdf8;
+      background: rgba(56, 189, 248, 0.15);
+    }
+
+    button.primary {
+      background: linear-gradient(135deg, #0ea5e9, #8b5cf6);
+      border: none;
+      box-shadow: 0 0 14px rgba(14, 165, 233, 0.35);
+    }
+
+    button.primary.active {
+      background: linear-gradient(135deg, #ef4444, #f97316);
+      box-shadow: 0 0 14px rgba(239, 68, 68, 0.4);
+    }
+
+    button.mode-active {
+      border-color: #4ade80;
+      color: #4ade80;
+      background: rgba(74, 222, 128, 0.15);
+    }
+
+    .hint {
+      position: fixed;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.85);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      color: #94a3b8;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      pointer-events: none;
+      white-space: nowrap;
+      max-width: 92vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: opacity 0.2s ease;
+    }
+
+    canvas {
+      flex: 1;
+      display: block;
+      cursor: crosshair;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">✨ Bolinhas Musicais</div>
+    <div class="controls">
+      <button id="toggleAutoBtn" class="primary">▶ Auto</button>
+      <button id="modeBtn" class="mode-active">✏️ Desenhar</button>
+      <button id="dropBtn">● Soltar</button>
+      <button id="undoBtn" title="Desfazer última rampa">↩ Desfazer</button>
+      <select id="soundSelect" title="Timbre">
+        <option value="marimba">Marimba</option>
+        <option value="piano">Piano</option>
+        <option value="synth">Synth</option>
+      </select>
+      <select id="gravitySelect" title="Gravidade">
+        <option value="0.28">🌍 Terra</option>
+        <option value="0.08">🌙 Lua</option>
+        <option value="0.60">🪐 Júpiter</option>
+      </select>
+      <button id="saveBtn" title="Salvar desenho no navegador">💾 Salvar</button>
+      <button id="loadBtn" title="Carregar desenho salvo">📂 Carregar</button>
+      <button id="presetBtn">🧩 Labirinto</button>
+      <button id="clearLinesBtn">🗑 Limpar</button>
+    </div>
+  </header>
+
+  <canvas id="canvas"></canvas>
+
+  <div class="hint" id="hintText">
+    Modo Desenhar: arraste o dedo ou mouse para criar rampas
+  </div>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const hintText = document.getElementById('hintText');
+
+    let width, height;
+    function resize() {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight - document.querySelector('header').offsetHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function showToast(msg) {
+      hintText.textContent = msg;
+      clearTimeout(showToast.timer);
+      showToast.timer = setTimeout(() => {
+        hintText.textContent = touchMode === 'draw'
+          ? 'Modo Desenhar: arraste o dedo ou mouse para criar rampas'
+          : 'Modo Soltar: toque na tela onde quiser soltar uma bolinha';
+      }, 2200);
+    }
+
+    // --- Áudio (Web Audio API com eco suave) ---
+    let audioCtx = null;
+    let delayNode = null;
+    let feedbackNode = null;
+
+    const SCALE = [
+      261.63, 293.66, 329.63, 392.00, 440.00,
+      523.25, 587.33, 659.25, 783.99, 880.00,
+      1046.50
+    ];
+
+    const COLORS = ['#38bdf8', '#a855f7', '#ec4899', '#22d3ee', '#4ade80', '#facc15', '#fb923c'];
+
+    function initAudio() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+        delayNode = audioCtx.createDelay();
+        delayNode.delayTime.value = 0.28;
+
+        feedbackNode = audioCtx.createGain();
+        feedbackNode.gain.value = 0.32;
+
+        const delayFilter = audioCtx.createBiquadFilter();
+        delayFilter.type = 'lowpass';
+        delayFilter.frequency.value = 1800;
+
+        delayNode.connect(delayFilter);
+        delayFilter.connect(feedbackNode);
+        feedbackNode.connect(delayNode);
+        delayNode.connect(audioCtx.destination);
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function playNote(yPos, speed) {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const type = document.getElementById('soundSelect').value;
+
+      const ratio = 1 - Math.max(0, Math.min(1, yPos / height));
+      const index = Math.floor(ratio * (SCALE.length - 1));
+      const freq = SCALE[index];
+      const volume = Math.min(0.45, Math.max(0.08, speed / 18));
+
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+
+      if (type === 'marimba') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(volume, now + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      } else if (type === 'piano') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(volume * 0.9, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
+      } else {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now);
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(freq * 4, now);
+        filter.frequency.exponentialRampToValueAtTime(freq, now + 0.4);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(volume * 0.5, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+        gain.connect(audioCtx.destination);
+        gain.connect(delayNode);
+        osc.start(now);
+        osc.stop(now + 0.6);
+        return;
+      }
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      gain.connect(delayNode);
+
+      osc.start(now);
+      osc.stop(now + 1.2);
+    }
+
+    // --- Estado da simulação ---
+    const balls = [];
+    const lines = [];
+    const particles = [];
+
+    let gravity = 0.28;
+    const BOUNCE = 0.82;
+    const BALL_RADIUS = 10;
+
+    let isDrawing = false;
+    let drawStart = null;
+    let drawCurrent = null;
+    let touchMode = 'draw';
+
+    let autoPlay = false;
+    let autoTimer = 0;
+
+    function addBall(x, y) {
+      initAudio();
+      balls.push({
+        x: x ?? width * 0.5 + (Math.random() * 40 - 20),
+        y: y ?? 30,
+        vx: (Math.random() - 0.5) * 1.8,
+        vy: 0,
+        r: BALL_RADIUS,
+        color: COLORS[Math.floor(Math.random() * COLORS.length)],
+        trail: []
+      });
+    }
+
+    function spawnParticles(x, y, color) {
+      for (let i = 0; i < 8; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 1 + Math.random() * 4;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1,
+          color
+        });
+      }
+    }
+
+    function loadPreset() {
+      lines.length = 0;
+      const cx = width * 0.5;
+      const span = Math.min(220, width * 0.38);
+      const hStep = Math.min(height * 0.14, 90);
+
+      lines.push(
+        { x1: cx - span, y1: hStep * 1.2, x2: cx - 10, y2: hStep * 1.9, glow: 0, color: '#38bdf8' },
+        { x1: cx + span, y1: hStep * 1.8, x2: cx + 10, y2: hStep * 2.6, glow: 0, color: '#a855f7' },
+        { x1: cx - span, y1: hStep * 2.9, x2: cx - 10, y2: hStep * 3.7, glow: 0, color: '#22d3ee' },
+        { x1: cx + span, y1: hStep * 3.6, x2: cx + 10, y2: hStep * 4.5, glow: 0, color: '#ec4899' },
+        { x1: cx - span * 0.85, y1: Math.min(height - 70, hStep * 5.0), x2: cx + span * 0.85, y2: Math.min(height - 50, hStep * 5.3), glow: 0, color: '#4ade80' }
+      );
+    }
+    loadPreset();
+
+    // --- Controles unificados (Mouse + Toque Android/iOS) ---
+    function getPointerPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      initAudio();
+      const pos = getPointerPos(e);
+
+      if (e.button === 2 || touchMode === 'ball') {
+        addBall(pos.x, pos.y);
+        return;
+      }
+
+      isDrawing = true;
+      drawStart = pos;
+      drawCurrent = pos;
+      canvas.setPointerCapture(e.pointerId);
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!isDrawing) return;
+      drawCurrent = getPointerPos(e);
+    });
+
+    canvas.addEventListener('pointerup', (e) => {
+      if (!isDrawing) return;
+      isDrawing = false;
+      const dist = Math.hypot(drawCurrent.x - drawStart.x, drawCurrent.y - drawStart.y);
+      if (dist > 15) {
+        lines.push({
+          x1: drawStart.x,
+          y1: drawStart.y,
+          x2: drawCurrent.x,
+          y2: drawCurrent.y,
+          glow: 0,
+          color: COLORS[Math.floor(Math.random() * COLORS.length)]
+        });
+      }
+      if (canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+    });
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // --- Botões da barra superior ---
+    const toggleAutoBtn = document.getElementById('toggleAutoBtn');
+    toggleAutoBtn.addEventListener('click', () => {
+      initAudio();
+      autoPlay = !autoPlay;
+      toggleAutoBtn.classList.toggle('active', autoPlay);
+      toggleAutoBtn.textContent = autoPlay ? '⏸ Pausar' : '▶ Auto';
+      if (autoPlay) addBall();
+    });
+
+    const modeBtn = document.getElementById('modeBtn');
+    modeBtn.addEventListener('click', () => {
+      touchMode = touchMode === 'draw' ? 'ball' : 'draw';
+      if (touchMode === 'draw') {
+        modeBtn.textContent = '✏️ Desenhar';
+        modeBtn.classList.add('mode-active');
+        showToast('Modo Desenhar ativado');
+      } else {
+        modeBtn.textContent = '🎯 Soltar';
+        modeBtn.classList.remove('mode-active');
+        showToast('Modo Soltar: toque onde quiser soltar a bolinha');
+      }
+    });
+
+    document.getElementById('dropBtn').addEventListener('click', () => addBall());
+
+    document.getElementById('undoBtn').addEventListener('click', () => {
+      if (lines.length > 0) {
+        lines.pop();
+        showToast('Última rampa desfeita');
+      } else {
+        showToast('Nenhuma rampa para desfazer');
+      }
+    });
+
+    document.getElementById('gravitySelect').addEventListener('change', (e) => {
+      gravity = parseFloat(e.target.value);
+      const label = e.target.options[e.target.selectedIndex].text;
+      showToast(`Gravidade alterada: ${label}`);
+    });
+
+    document.getElementById('saveBtn').addEventListener('click', () => {
+      const data = lines.map(({ x1, y1, x2, y2, color }) => ({ x1, y1, x2, y2, color }));
+      localStorage.setItem('bolinhas_musicais_rampas', JSON.stringify(data));
+      showToast('Desenho salvo neste navegador!');
+    });
+
+    document.getElementById('loadBtn').addEventListener('click', () => {
+      const raw = localStorage.getItem('bolinhas_musicais_rampas');
+      if (!raw) {
+        showToast('Nenhum desenho salvo encontrado');
+        return;
+      }
+      const data = JSON.parse(raw);
+      lines.length = 0;
+      for (const l of data) {
+        lines.push({ ...l, glow: 0 });
+      }
+      showToast('Desenho carregado!');
+    });
+
+    document.getElementById('presetBtn').addEventListener('click', () => {
+      loadPreset();
+      showToast('Labirinto padrão carregado');
+    });
+
+    document.getElementById('clearLinesBtn').addEventListener('click', () => {
+      lines.length = 0;
+      showToast('Rampas limpas');
+    });
+
+    // --- Colisão entre círculo e segmento de reta ---
+    function collideBallWithLine(ball, line) {
+      const dx = line.x2 - line.x1;
+      const dy = line.y2 - line.y1;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq === 0) return;
+
+      let t = ((ball.x - line.x1) * dx + (ball.y - line.y1) * dy) / lenSq;
+      t = Math.max(0, Math.min(1, t));
+
+      const closestX = line.x1 + t * dx;
+      const closestY = line.y1 + t * dy;
+
+      const distX = ball.x - closestX;
+      const distY = ball.y - closestY;
+      const dist = Math.hypot(distX, distY);
+
+      if (dist < ball.r + 3) {
+        const nx = distX / (dist || 1);
+        const ny = distY / (dist || 1);
+
+        ball.x = closestX + nx * (ball.r + 3.5);
+        ball.y = closestY + ny * (ball.r + 3.5);
+
+        const dot = ball.vx * nx + ball.vy * ny;
+        if (dot < 0) {
+          ball.vx = (ball.vx - 2 * dot * nx) * BOUNCE;
+          ball.vy = (ball.vy - 2 * dot * ny) * BOUNCE;
+
+          const speed = Math.hypot(ball.vx, ball.vy);
+          if (speed > 1.2) {
+            line.glow = 1;
+            playNote(closestY, speed);
+            spawnParticles(closestX, closestY, line.color);
+          }
+        }
+      }
+    }
+
+    // --- Loop principal ---
+    function update() {
+      ctx.clearRect(0, 0, width, height);
+
+      if (autoPlay) {
+        autoTimer++;
+        if (autoTimer >= 65) {
+          autoTimer = 0;
+          addBall();
+        }
+      }
+
+      for (const line of lines) {
+        line.glow = Math.max(0, line.glow - 0.04);
+        ctx.save();
+        ctx.strokeStyle = line.glow > 0.1 ? '#ffffff' : line.color;
+        ctx.lineWidth = 4 + line.glow * 4;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = line.color;
+        ctx.shadowBlur = 10 + line.glow * 22;
+        ctx.beginPath();
+        ctx.moveTo(line.x1, line.y1);
+        ctx.lineTo(line.x2, line.y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (isDrawing && drawStart && drawCurrent) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(drawStart.x, drawStart.y);
+        ctx.lineTo(drawCurrent.x, drawCurrent.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      for (let i = balls.length - 1; i >= 0; i--) {
+        const b = balls[i];
+        b.vy += gravity;
+        b.x += b.vx;
+        b.y += b.vy;
+
+        if (b.x - b.r < 0) {
+          b.x = b.r;
+          b.vx = Math.abs(b.vx) * 0.8;
+        } else if (b.x + b.r > width) {
+          b.x = width - b.r;
+          b.vx = -Math.abs(b.vx) * 0.8;
+        }
+
+        for (const line of lines) {
+          collideBallWithLine(b, line);
+        }
+
+        b.trail.push({ x: b.x, y: b.y });
+        if (b.trail.length > 8) b.trail.shift();
+
+        ctx.save();
+        for (let t = 0; t < b.trail.length; t++) {
+          const p = b.trail[t];
+          ctx.globalAlpha = (t / b.trail.length) * 0.35;
+          ctx.fillStyle = b.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, b.r * (t / b.trail.length), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        ctx.save();
+        ctx.fillStyle = b.color;
+        ctx.shadowColor = b.color;
+        ctx.shadowBlur = 15;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        if (b.y > height + 50) {
+          balls.splice(i, 1);
+        }
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= 0.035;
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
+        ctx.save();
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      requestAnimationFrame(update);
+    }
+
+    update();
+  </script>
+</body>
+</html>
